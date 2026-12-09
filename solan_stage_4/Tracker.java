@@ -85,32 +85,20 @@ public class Tracker {
         try (Socket socket = connection;
                 DataInputStream input = new DataInputStream(socket.getInputStream());
                 DataOutputStream output = new DataOutputStream(socket.getOutputStream())) {
-            if (!input.readUTF().equals("rdy")) {
+            if (!Protocol.readLine(input).equals("rdy")) {
                 return;
             }
-            output.writeUTF("rdy");
-            output.flush();
+            Protocol.writeLine(output, "rdy");
 
-            if (!input.readUTF().equals("fName")) {
+            if (!Protocol.readLine(input).equals("fName")) {
                 return;
             }
-            output.writeUTF("fName");
-            output.writeUTF(fileName);
-            output.flush();
-
-            if (!input.readUTF().equals("peerID")) {
-                return;
-            }
-            String peerId = input.readUTF();
-            if (!input.readUTF().equals("chunks")) {
-                return;
-            }
+            String peerId = Protocol.readLine(input);
 
             PeerRecord peer;
             synchronized (peers) {
                 if (peers.size() >= peerCount) {
-                    output.writeUTF("error");
-                    output.flush();
+                    Protocol.writeLine(output, "error");
                     return;
                 }
                 peer = new PeerRecord(peerId);
@@ -124,7 +112,7 @@ public class Tracker {
             }
 
             peersReady.await();
-            sendChunks(peer, input, output, totalChunks, chunkFolder);
+            sendChunks(peer, input, output, fileName, totalChunks, chunkFolder);
         } catch (Exception error) {
             System.out.println("Peer connection ended: " + error.getMessage());
         }
@@ -145,23 +133,27 @@ public class Tracker {
     }
 
     private static void sendChunks(PeerRecord peer, DataInputStream input,
-            DataOutputStream output, int totalChunks, File chunkFolder) throws Exception {
-        output.writeInt(totalChunks);
-        output.writeInt(peer.chunkIds.size());
-        output.flush();
-        if (!input.readUTF().equals("rdyD")) {
+            DataOutputStream output, String fileName, int totalChunks, File chunkFolder)
+            throws Exception {
+        Protocol.writeLine(output, "fName");
+        Protocol.writeLine(output, fileName);
+        Protocol.writeLine(output, "chunks");
+        Protocol.writeLine(output, Integer.toString(totalChunks));
+        Protocol.writeLine(output, "assigned");
+        Protocol.writeLine(output, Integer.toString(peer.chunkIds.size()));
+        if (!Protocol.readLine(input).equals("rdyD")) {
             throw new Exception("Peer was not ready for its chunks.");
         }
 
         for (int i = 0; i < peer.chunkIds.size(); i++) {
             int chunkId = peer.chunkIds.get(i);
-            output.writeInt(chunkId);
+            Protocol.writeLine(output, Integer.toString(chunkId));
             Protocol.writeChunk(output, chunkFolder, chunkId);
-            if (i < peer.chunkIds.size() - 1 && !input.readUTF().equals("next")) {
+            if (i < peer.chunkIds.size() - 1 && !Protocol.readLine(input).equals("next")) {
                 throw new Exception("Peer did not request the next chunk.");
             }
         }
-        if (!input.readUTF().equals("close")) {
+        if (!Protocol.readLine(input).equals("close")) {
             throw new Exception("Peer did not close the tracker transfer.");
         }
         System.out.println("Finished initial transfer to peer " + peer.peerId);

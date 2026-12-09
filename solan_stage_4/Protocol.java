@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -18,6 +19,27 @@ public class Protocol {
         return new File(folder, String.format("chunk_%06d.bin", chunkId));
     }
 
+    // Wire format shared by every team member's Tracker/Peer: newline-terminated text
+    // lines (same style as Stage 3) followed by raw bytes for chunk data.
+    public static void writeLine(DataOutputStream output, String line) throws Exception {
+        output.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        output.flush();
+    }
+
+    public static String readLine(DataInputStream input) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int value;
+        while ((value = input.read()) != -1 && value != '\n') {
+            if (value != '\r') {
+                bytes.write(value);
+            }
+        }
+        if (value == -1 && bytes.size() == 0) {
+            throw new Exception("Connection closed.");
+        }
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+    }
+
     public static byte[] readChunk(DataInputStream input, int size) throws Exception {
         if (size < 0 || size > CHUNK_SIZE) {
             throw new Exception("Invalid chunk size: " + size);
@@ -31,7 +53,7 @@ public class Protocol {
             throws Exception {
         File file = chunkFile(folder, chunkId);
         byte[] data = Files.readAllBytes(file.toPath());
-        output.writeInt(data.length);
+        output.write((data.length + "\n").getBytes(StandardCharsets.UTF_8));
         output.write(data);
         output.flush();
         System.out.println("Sent chunk " + chunkId);
@@ -79,22 +101,21 @@ public class Protocol {
     public static void sendChunkList(DataOutputStream output, File chunkFolder)
             throws Exception {
         List<Integer> ids = getChunkIds(chunkFolder);
-        output.writeInt(ids.size());
-        for (int id : ids) {
-            output.writeInt(id);
-        }
-        output.flush();
+        writeLine(output, "list");
+        writeLine(output, makeIdList(ids));
         System.out.println("Sent chunk ID list (" + ids.size() + " chunks)");
     }
 
     public static List<Integer> readChunkList(DataInputStream input) throws Exception {
-        int count = input.readInt();
-        if (count < 0) {
-            throw new Exception("Invalid chunk list size: " + count);
+        if (!readLine(input).equals("list")) {
+            throw new Exception("Neighbor did not send a chunk ID list.");
         }
-        List<Integer> ids = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            ids.add(input.readInt());
+        String line = readLine(input);
+        List<Integer> ids = new ArrayList<>();
+        if (!line.isEmpty()) {
+            for (String part : line.split(",")) {
+                ids.add(Integer.parseInt(part.trim()));
+            }
         }
         Collections.sort(ids);
         System.out.println("Received chunk ID list (" + ids.size() + " chunks)");

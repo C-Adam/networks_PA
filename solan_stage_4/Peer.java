@@ -82,46 +82,47 @@ public class Peer {
         try (Socket connection = new Socket(host, port);
                 DataInputStream input = new DataInputStream(connection.getInputStream());
                 DataOutputStream output = new DataOutputStream(connection.getOutputStream())) {
-            output.writeUTF("rdy");
-            output.flush();
-            if (!input.readUTF().equals("rdy")) {
+            Protocol.writeLine(output, "rdy");
+            if (!Protocol.readLine(input).equals("rdy")) {
                 throw new Exception("Tracker did not accept the peer.");
             }
 
-            output.writeUTF("fName");
-            output.flush();
-            if (!input.readUTF().equals("fName")) {
+            Protocol.writeLine(output, "fName");
+            Protocol.writeLine(output, peerId);
+            String reply = Protocol.readLine(input);
+            if (reply.equals("error")) {
+                throw new Exception("Tracker already has the requested number of peers.");
+            }
+            if (!reply.equals("fName")) {
                 throw new Exception("Tracker did not return a file name.");
             }
-            String fileName = input.readUTF();
-            output.writeUTF("peerID");
-            output.writeUTF(peerId);
-            output.writeUTF("chunks");
-            output.flush();
-
-            int totalChunks = input.readInt();
-            int assignedChunks = input.readInt();
-            if (totalChunks < 250 || assignedChunks < 0 || assignedChunks > totalChunks) {
+            String fileName = Protocol.readLine(input);
+            if (!Protocol.readLine(input).equals("chunks")) {
+                throw new Exception("Tracker did not send the total chunk count.");
+            }
+            int totalChunks = Integer.parseInt(Protocol.readLine(input));
+            if (!Protocol.readLine(input).equals("assigned")) {
+                throw new Exception("Tracker did not send the assigned chunk count.");
+            }
+            int assignedChunks = Integer.parseInt(Protocol.readLine(input));
+            if (totalChunks < 1 || assignedChunks < 0 || assignedChunks > totalChunks) {
                 throw new Exception("Tracker returned invalid chunk counts.");
             }
-            output.writeUTF("rdyD");
-            output.flush();
+            Protocol.writeLine(output, "rdyD");
 
             for (int i = 0; i < assignedChunks; i++) {
-                int chunkId = input.readInt();
+                int chunkId = Integer.parseInt(Protocol.readLine(input));
                 if (chunkId < 0 || chunkId >= totalChunks) {
                     throw new Exception("Tracker returned invalid chunk ID " + chunkId);
                 }
-                int size = input.readInt();
+                int size = Integer.parseInt(Protocol.readLine(input));
                 Protocol.saveChunk(chunkFolder, chunkId, Protocol.readChunk(input, size));
                 System.out.println("Received tracker chunk " + chunkId);
                 if (i < assignedChunks - 1) {
-                    output.writeUTF("next");
-                    output.flush();
+                    Protocol.writeLine(output, "next");
                 }
             }
-            output.writeUTF("close");
-            output.flush();
+            Protocol.writeLine(output, "close");
             Protocol.writeSummary(peerFolder, peerId, totalChunks, chunkFolder);
             System.out.println("Peer " + peerId + " has " + Protocol.getChunkIds(chunkFolder).size()
                     + "/" + totalChunks + " chunks after tracker transfer.");
@@ -175,16 +176,16 @@ public class Peer {
         private boolean serveNeighbor(Socket connection) throws Exception {
             DataInputStream input = new DataInputStream(connection.getInputStream());
             DataOutputStream output = new DataOutputStream(connection.getOutputStream());
-            if (!input.readUTF().equals("rdy")) {
+            if (!Protocol.readLine(input).equals("rdy")) {
                 return false;
             }
-            output.writeUTF("rdy");
-            output.flush();
+            Protocol.writeLine(output, "rdy");
             System.out.println("Accepted upload neighbor " + connection.getInetAddress());
 
             while (true) {
-                String command = input.readUTF();
+                String command = Protocol.readLine(input);
                 if (command.equals("chunkIDList")) {
+                    System.out.println("Received chunk ID list request");
                     Protocol.sendChunkList(output, chunkFolder);
                 } else if (command.equals("rdyD")) {
                     if (serveRequests(input, output)) {
@@ -204,18 +205,18 @@ public class Peer {
         private boolean serveRequests(DataInputStream input, DataOutputStream output)
                 throws Exception {
             while (true) {
-                String request = input.readUTF();
+                String request = Protocol.readLine(input);
                 if (request.equals("index")) {
-                    int chunkId = input.readInt();
+                    int chunkId = Integer.parseInt(Protocol.readLine(input));
                     File chunkFile = Protocol.chunkFile(chunkFolder, chunkId);
                     System.out.println("Received request for chunk " + chunkId);
                     if (!chunkFile.isFile()) {
-                        output.writeInt(-1);
-                        output.flush();
+                        Protocol.writeLine(output, "error");
                     } else {
                         Protocol.writeChunk(output, chunkFolder, chunkId);
                     }
                 } else if (request.equals("chunkIDList")) {
+                    System.out.println("Received chunk ID list request");
                     Protocol.sendChunkList(output, chunkFolder);
                     return false;
                 } else if (request.equals("done")) {
@@ -246,9 +247,8 @@ public class Peer {
         try (Socket socket = connection;
                 DataInputStream input = new DataInputStream(socket.getInputStream());
                 DataOutputStream output = new DataOutputStream(socket.getOutputStream())) {
-            output.writeUTF("rdy");
-            output.flush();
-            if (!input.readUTF().equals("rdy")) {
+            Protocol.writeLine(output, "rdy");
+            if (!Protocol.readLine(input).equals("rdy")) {
                 throw new Exception("Download neighbor did not accept the connection.");
             }
 
@@ -262,21 +262,20 @@ public class Peer {
                     }
                 }
 
-                output.writeUTF("rdyD");
-                output.flush();
+                Protocol.writeLine(output, "rdyD");
                 if (!missingIds.isEmpty()) {
                     System.out.println("Requesting " + missingIds.size() + " missing chunks");
                 }
                 for (int chunkId : missingIds) {
-                    output.writeUTF("index");
-                    output.writeInt(chunkId);
-                    output.flush();
+                    Protocol.writeLine(output, "index");
+                    Protocol.writeLine(output, Integer.toString(chunkId));
                     System.out.println("Requested chunk " + chunkId);
-                    int size = input.readInt();
-                    if (size < 0) {
+                    String sizeLine = Protocol.readLine(input);
+                    if (sizeLine.equals("error")) {
                         continue;
                     }
-                    Protocol.saveChunk(chunkFolder, chunkId, Protocol.readChunk(input, size));
+                    Protocol.saveChunk(chunkFolder, chunkId,
+                            Protocol.readChunk(input, Integer.parseInt(sizeLine)));
                     System.out.println("Received chunk " + chunkId);
                 }
 
@@ -285,13 +284,12 @@ public class Peer {
                     File destination = new File(outputFolder, info.fileName);
                     Protocol.assembleFile(chunkFolder, info.totalChunks, destination);
                     System.out.println("Reassembled complete file at " + destination.getPath());
-                    output.writeUTF("done");
-                    output.flush();
+                    Protocol.writeLine(output, "done");
                     return;
                 }
 
-                output.writeUTF("chunkIDList");
-                output.flush();
+                Protocol.writeLine(output, "chunkIDList");
+                System.out.println("Requested updated chunk ID list");
                 neighborIds = Protocol.readChunkList(input);
                 Thread.sleep(250);
             }
@@ -300,8 +298,8 @@ public class Peer {
 
     private static List<Integer> requestChunkList(DataInputStream input,
             DataOutputStream output) throws Exception {
-        output.writeUTF("chunkIDList");
-        output.flush();
+        Protocol.writeLine(output, "chunkIDList");
+        System.out.println("Sent chunk ID list request");
         return Protocol.readChunkList(input);
     }
 

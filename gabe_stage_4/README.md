@@ -1,79 +1,102 @@
-# CSCI 280/380 — Stage 4 (Java)
+# Stage 4: tracker and five-peer ring (Gabe)
 
-This project extends our Stage 3 `rdy` / `filename` / `rdyD` / `chunk index` / `chunk size` / `next` / `close` transfer into a tracker plus five peer processes.
+This folder is self-contained: it has everything needed to run the tracker or a
+peer. The files are Protocol.java (line I/O + chunk/summary helpers), Tracker.java (thread pool), Peer.java (one thread per upload session).
 
-## Requirements
+The tracker splits the source file into separate 10 KB chunk files (at least 250
+chunks), waits for five peers, and gives each peer a random, nearly equal share.
+Each peer stores its chunks plus a `summary.txt`, then runs an upload thread
+(serves its upload neighbor) and a download thread (pulls missing chunks from its
+download neighbor) until it can reassemble the whole file. Peers print their
+activity (chunks sent/received, chunk ID lists sent/received, chunk requests
+sent/received) to the console.
 
-- Java 17+ (`javac`, `java`)
-- One source file in `shared/` large enough to yield **at least 250 chunks at 10 KiB each** (minimum 2,549,761 bytes)
-- Five peer processes, IDs 0 through 4. Each peer has its own upload socket and download thread.
+All six teammates' folders speak the same line-based protocol (Stage 3 for
+peer-to-tracker, the DPeer/UPeer diagram for peer-to-peer) and use the same
+command-line arguments, so **any folder can be the tracker and any mix of folders
+can be the peers.**
 
-`Subnetting1.pdf` from the old Stage 3 test is too small for Stage 4; use `sample.bin` included with this project or another file over 2.5 MB.
-
-## Quick local test
-
-Open SIX terminal windows in the project folder. Compile once:
-
-```sh
-javac Protocol.java Tracker.java Peer.java
-```
-
-Terminal 1 (tracker):
+Only the JDK (Java 17 or newer) is required. Compile from inside this folder:
 
 ```sh
-java Tracker sample.bin
+javac *.java
 ```
 
-Terminals 2–6, run each once, in order:
+## Start the tracker
+
+The original file only needs to be on the tracker computer. It must make at least
+250 chunks (2,550,000 bytes or more); the included `stage4_test_source.txt` is large enough.
 
 ```sh
-java Peer 0 127.0.0.1 sample.bin
-java Peer 1 127.0.0.1 sample.bin
-java Peer 2 127.0.0.1 sample.bin
-java Peer 3 127.0.0.1 sample.bin
-java Peer 4 127.0.0.1 sample.bin
+java Tracker ./stage4_test_source.txt 9000 5
 ```
 
-Only run **one peer per terminal** (not all five commands in one terminal). Peer uploads use ports 13000 through 13004. Each peer downloads from the next peer: `0 -> 1 -> 2 -> 3 -> 4 -> 0`.
+Arguments: source file, TCP listening port (default `9000`), number of peers to
+wait for (default `5`). The tracker listens on all network interfaces and writes
+its chunk files to `tracker_chunks/`.
 
-Each peer eventually writes `peer-data/peer-N/sample.bin` after verifying SHA-256, and `peer-data/peer-N/chunks/summary.txt` lists its chunk IDs. The peers keep running to upload to neighbors; use Ctrl+C after all five say `SHA-256 MATCH`.
+## Start five peers, one at a time
 
-Verify manually on macOS:
+All six processes on one computer (use a separate terminal for each; the
+peers wait at the tracker until all five have connected):
 
 ```sh
-shasum -a 256 shared/sample.bin peer-data/peer-*/sample.bin
+java Peer 1 127.0.0.1 9000 9101 127.0.0.1 9102
+java Peer 2 127.0.0.1 9000 9102 127.0.0.1 9103
+java Peer 3 127.0.0.1 9000 9103 127.0.0.1 9104
+java Peer 4 127.0.0.1 9000 9104 127.0.0.1 9105
+java Peer 5 127.0.0.1 9000 9105 127.0.0.1 9101
 ```
 
-## Protocol
+The peer arguments are:
 
-**Tracker → peer (Stage 3 based):**
-- `rdy` -> `rdy`
-- filename -> filename
-- peer ID as `writeUTF` -> assigned count as `writeUTF`; plus total chunk count, file byte count, SHA-256 as `writeUTF`
-- `rdyD` -> for each seeded chunk: index as `writeUTF`, size as `writeUTF`, raw chunk bytes, then `next` (or `close` for last)
+1. Peer ID, unique from `1` to `5`.
+2. Tracker computer's IP address.
+3. Tracker's TCP port (must match the tracker).
+4. This peer's upload port, where it listens for its upload neighbor.
+5. Download neighbor's IP address (the next peer in the ring).
+6. Download neighbor's upload port.
+7. Optional local folder for this peer's chunks and `summary.txt` (default `peer_<id>`).
+8. Optional local folder for the reassembled file (default `completed/peer_<id>`).
 
-**Peer downloader → peer uploader (Stage 4, page 4):**
-- `rdy` -> `rdy`
-- `chunkIDList` -> list count as `writeInt`, then original chunk IDs as `writeInt`
-- `rdyD` -> number of missing chunks as `writeInt`, then each missing chunk index as `writeInt`
-- uploader responds to each index in order with byte length as `writeInt` and raw chunk bytes (`-1` if unavailable)
-- repeat ID-list exchange to discover chunks the neighbor received from its own next peer
-- `close` when done
+## Running as a group (1 tracker + 5 peers on different computers)
 
-This is a straightforward binary encoding of the assignment's message-flow diagrams. The tracker extends the Stage 3 handshake with original-file metadata and distinct peer allocations. The tracker handles each peer socket on its own executor thread; peer uploader and downloader run concurrently, with an upload thread servicing requests and a download thread polling its neighbor.
+Everyone must be on the same network and run `javac *.java` first. Find your IP:
+macOS `ipconfig getifaddr en0`, Windows `ipconfig` (IPv4 Address). Agree on who
+is the tracker and who is Peer 1-5, then share the IPs. Never use `127.0.0.1`
+between different computers.
 
-## Running across five laptops
-
-Each peer host must permit inbound TCP port `13000 + peer ID`. On each peer, `nextPeerHost` must point to the host of the next peer (peer `i+1` modulo five). Example for peer 0:
+The tracker person runs:
 
 ```sh
-java Peer 0 TRACKER_IP sample.bin PEER_1_IP
+java Tracker ./stage4_test_source.txt 9000 5
 ```
 
-If using a different upload base port and tracker port:
+Each peer person runs their own line (use the real IPs; the last two arguments
+are the IP and upload port of the **next** peer in the ring 1 -> 2 -> 3 -> 4 -> 5 -> 1):
 
 ```sh
-java Peer 0 TRACKER_IP sample.bin PEER_1_IP 13000 12000
+java Peer 1 TRACKER_IP 9000 9101 PEER2_IP 9102
+java Peer 2 TRACKER_IP 9000 9102 PEER3_IP 9103
+java Peer 3 TRACKER_IP 9000 9103 PEER4_IP 9104
+java Peer 4 TRACKER_IP 9000 9104 PEER5_IP 9105
+java Peer 5 TRACKER_IP 9000 9105 PEER1_IP 9101
 ```
 
-Campus Wi-Fi networks sometimes prevent direct peer-to-peer connections even if the tracker is reachable. Test on one laptop first.
+Allow TCP port 9000 on the tracker computer and ports 9101-9105 on the peer
+computers through the firewall. Some campus Wi-Fi networks block computers from
+reaching each other; if peers cannot connect, use a phone hotspot or a router.
+
+## What you should see
+
+Each peer creates `peer_<id>/chunks/` (files named `chunk_000000.bin`, ...) and
+`peer_<id>/summary.txt` (the chunk IDs it holds). Once it has every chunk it
+writes the reassembled file to `completed/peer_<id>/stage4_test_source.txt` and prints
+`Reassembled complete file at ...`. A peer exits after its upload neighbor tells
+it `done`. Verify a peer's result against the source:
+
+```sh
+cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
+```
+
+(No output means they match.)

@@ -36,7 +36,7 @@ public class Peer {
         String neighborAddress = args[4];
         int neighborPort = Integer.parseInt(args[5]);
         File peerDir = new File((args.length > 6) ? args[6] : "peer_" + myId);
-        File finishedDir = new File((args.length > 7) ? args[7] : "completed");
+        File finishedDir = new File((args.length > 7) ? args[7] : "completed/peer_" + myId);
         File chunkDir = new File(peerDir, "chunks");
         chunkDir.mkdirs();
         Protocol.deleteChunkFiles(chunkDir);
@@ -171,6 +171,7 @@ public class Peer {
                     String command = Protocol.nextLine(in);
                     switch (command) {
                         case "chunkIDList":
+                            System.out.println("Received chunk ID list request");
                             replyWithChunkList(out);
                             break;
                         case "rdyD":
@@ -225,6 +226,7 @@ public class Peer {
                         break;
                     }
                     case "chunkIDList":
+                        System.out.println("Received chunk ID list request");
                         replyWithChunkList(out);
                         return false;
                     case "done":

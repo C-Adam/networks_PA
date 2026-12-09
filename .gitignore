@@ -1,0 +1,7 @@
+# compiled classes are rebuilt with `javac *.java`; stale ones run old code
+*.class
+# generated at run time
+tracker_chunks/
+peer_*/
+completed/
+.DS_Store

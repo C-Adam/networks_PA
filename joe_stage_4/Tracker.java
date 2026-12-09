@@ -8,15 +8,17 @@ public class Tracker {
     static final int MIN_CHUNKS = 250;
     static final File CHUNK_DIR = new File("tracker_chunks");
 
+    static File chunkFile(int id) { return new File(CHUNK_DIR, String.format("chunk_%06d.bin", id)); }
+
     static synchronized void log(String m) { System.out.println("[TRACKER] " + m); }
 
     public static void main(String[] args) throws IOException {
-        if (args.length < 2) {
-            System.out.println("Usage: java Tracker <port> <file> [numPeers=5]");
+        if (args.length < 1) {
+            System.out.println("Usage: java Tracker <file> [port=9000] [numPeers=5]");
             return;
         }
-        int port = Integer.parseInt(args[0]);
-        File file = new File(args[1]);
+        File file = new File(args[0]);
+        int port = (args.length > 1) ? Integer.parseInt(args[1]) : 9000;
         int numPeers = (args.length > 2) ? Integer.parseInt(args[2]) : 5;
         if (!file.isFile()) {
             System.out.println("File not found: " + file.getAbsolutePath());
@@ -31,7 +33,7 @@ public class Tracker {
             while (true) {
                 byte[] data = fis.readNBytes(CHUNK_SIZE);
                 if (data.length == 0) break;
-                Files.write(new File(CHUNK_DIR, "chunk_" + total).toPath(), data);
+                Files.write(chunkFile(total).toPath(), data);
                 total++;
             }
         }
@@ -64,7 +66,7 @@ public class Tracker {
             int peerNo = 0;
             while (true) {
                 Socket s = ss.accept();
-                List<Integer> group = groups.get(peerNo % numPeers);
+                final List<Integer> group = (peerNo < numPeers) ? groups.get(peerNo) : null;
                 final int no = ++peerNo;
                 new Thread(() -> servePeer(s, no, group, totalChunks, fileName)).start();
                 log("Main thread: started a thread for peer #" + no + ", back to listening");
@@ -78,18 +80,26 @@ public class Tracker {
             DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             log(tag + "Thread started for " + socket.getRemoteSocketAddress()
-                    + ", assigned " + group.size() + " chunks");
+                    + ", assigned " + (group == null ? 0 : group.size()) + " chunks");
 
             expect(in, "rdy", tag);
             send(out, "rdy", tag);
 
             expect(in, "fName", tag);
-            send(out, fileName, tag);
+            String peerId = Wire.readLine(in);
+            log(tag + "Received: peer id " + peerId);
+            if (group == null) {
+                send(out, "error", tag);
+                log(tag + "Rejected: tracker already has all its peers");
+                return;
+            }
 
-            expect(in, "# of chunks", tag);
-            out.writeInt(group.size());
-            out.writeInt(total);
-            out.flush();
+            send(out, "fName", tag);
+            send(out, fileName, tag);
+            send(out, "chunks", tag);
+            send(out, String.valueOf(total), tag);
+            send(out, "assigned", tag);
+            send(out, String.valueOf(group.size()), tag);
             log(tag + "Sent: " + group.size() + " (# of chunks for this peer), " + total + " (total chunks)");
 
             expect(in, "rdyD", tag);
@@ -98,10 +108,10 @@ public class Tracker {
             Collections.shuffle(order);
             for (int k = 0; k < order.size(); k++) {
                 int cid = order.get(k);
-                byte[] data = Files.readAllBytes(new File(CHUNK_DIR, "chunk_" + cid).toPath());
-                out.writeInt(cid);
+                byte[] data = Files.readAllBytes(chunkFile(cid).toPath());
+                Wire.writeLine(out, String.valueOf(cid));
                 log(tag + "Sent: chunk index " + cid);
-                out.writeInt(data.length);
+                Wire.writeLine(out, String.valueOf(data.length));
                 log(tag + "Sent: chunk size " + data.length);
                 out.write(data);
                 out.flush();
@@ -115,13 +125,12 @@ public class Tracker {
     }
 
     static void send(DataOutputStream out, String msg, String tag) throws IOException {
-        out.writeUTF(msg);
-        out.flush();
+        Wire.writeLine(out, msg);
         log(tag + "Sent: " + msg);
     }
 
     static void expect(DataInputStream in, String wanted, String tag) throws IOException {
-        String msg = in.readUTF();
+        String msg = Wire.readLine(in);
         log(tag + "Received: " + msg);
         if (!msg.equals(wanted)) throw new IOException("expected \"" + wanted + "\" but got \"" + msg + "\"");
     }
