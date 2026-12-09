@@ -100,3 +100,22 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- `Protocol.java` holds the shared helpers: `sendLine`/`readLine` for the text
+  messages, `readExact` for chunk bytes, chunk file naming (`chunk_000000.bin`),
+  reading and writing chunk ID lists, `writeSummary`, and `assembleFile`.
+- `Tracker.java` splits the file into chunk files first, then starts one thread
+  per connecting peer while the main thread goes back to `accept()`. Each peer
+  thread registers in a `PeerRecord`, then waits on a `CountDownLatch` until all
+  peers have connected. The last peer to arrive shuffles the chunk IDs and deals
+  them out round-robin, so shares differ by at most one chunk.
+- `Peer.java` saves the tracker's chunks and writes `summary.txt`, then starts an
+  `UploadServer` thread and a download thread. The upload server serves one
+  neighbor connection at a time and stops when that neighbor sends `done`. The
+  download thread requests the neighbor's chunk ID list, requests every chunk it is
+  missing, rewrites `summary.txt`, and asks for an updated list until it has all
+  chunks. It then reassembles the file and sends `done`.
+- If the download thread fails, the peer stops its upload server so the process
+  exits instead of hanging.

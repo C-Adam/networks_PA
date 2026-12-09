@@ -100,3 +100,20 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- `Protocol.java` provides `writeLine`/`nextLine`/`readBlock` for the wire, chunk
+  file helpers (`chunkPath`, `loadChunk`, `storeChunk`, `listChunkIds`,
+  `deleteChunkFiles`), `joinIds`/`splitIds`, `saveSummary`, `hasEveryChunk` and
+  `stitchFile`.
+- `Tracker.java` is organised as `cutSourceIntoChunks` -> `registerPeer` (one
+  thread per peer, tracked as `PeerEntry`) -> `dealOutChunks` (shuffle and deal
+  round-robin once the last peer has joined) -> `deliverAssignment`. A
+  `CountDownLatch` makes every peer thread wait until the roster is full.
+- `Peer.java` has `fetchFromTracker`, which returns a `Manifest` (file name and
+  total chunks). Then an `UploadService` thread answers its neighbor with a
+  `switch` over the commands, and `collectMissingChunks` runs the download side.
+  The download side retries the neighbor connection every two seconds and keeps
+  asking for updated chunk ID lists until it has every chunk. Then it stitches
+  the file together and sends `done`.

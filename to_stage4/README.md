@@ -100,3 +100,22 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- There is no shared helper class. `Tracker.java` and `Peer.java` each contain
+  their own small `sendLine`/`readLine` helpers, so each file stands on its own.
+- `Tracker.java` uses static fields. It splits the file into `tracker_chunks/` and
+  shuffles the chunk IDs once. Each connecting peer gets a thread and a "slot"
+  based on arrival order, and slot *k* receives every *numPeers*-th shuffled ID
+  starting at *k*. Like Joe's tracker it **does not wait for all five peers**: it
+  starts sending as soon as a peer connects. A peer beyond the expected count is
+  told `error`.
+- `Peer.java` is also static. It **opens its upload port before contacting the
+  tracker**, so a neighbor that connects early waits in the queue instead of being
+  refused. Shared state (the set of chunk IDs held) is guarded by a lock object,
+  and `summary.txt` is rewritten whenever a chunk is saved.
+- The upload loop keeps accepting connections until its neighbor sends `done`. The
+  download loop retries until its neighbor is reachable, then asks for chunk ID
+  lists until it has every chunk. It sends `done` and merges the chunks into
+  `completed/peer_<id>/`.

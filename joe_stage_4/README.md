@@ -100,3 +100,21 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- `Wire.java` is the small helper class: `writeLine`, `readLine` and `readBytes`
+  (which rejects sizes over 10 KB).
+- `Tracker.java` splits the file into `tracker_chunks/` and precomputes every
+  peer's share (shuffled, sizes differ by at most one). Unlike some other
+  folders, it **does not wait for all five peers**. Each peer gets its own thread
+  and the next share in arrival order as soon as it connects. A sixth peer is told
+  `error`. The tracker logs every message it sends and receives, tagged
+  `(peer #n)`, and sends each peer's chunks in shuffled order.
+- `Peer.java` is a single object holding the peer's state. The set of chunk IDs it
+  holds is guarded by `synchronized` methods, and `summary.txt` is rewritten
+  every time a chunk arrives. Console lines are tagged `[TRACKER]`, `[UPLOAD]` or
+  `[DOWNLOAD]`.
+- The upload thread keeps listening if its neighbor disconnects and exits when it
+  receives `done`. The download thread retries until the neighbor is up, asks for
+  chunk ID lists until it has everything, reassembles the file, then sends `done`.

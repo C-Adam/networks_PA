@@ -100,3 +100,24 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- This folder uses newer Java features (switch arrows, `Path.of`), so use Java 17
+  or newer.
+- `Protocol.java` has the text-line helpers (`send`, `line`, `require`), chunk
+  file helpers (`store`, `owned`, `filename`), comma-list conversion, and
+  `summary`.
+- `Tracker.java` cuts the file into `tracker_chunks/chunk_XXXXXX.bin`, then hands
+  each connection to a cached thread pool while the main thread keeps accepting.
+  Each session registers a `Seat`. A `CountDownLatch` holds every session until the
+  expected number of peers has joined, with no read timeout, and then the chunks
+  are shuffled and dealt round-robin. The source can be given as a path or as a
+  bare filename inside `./shared`.
+- `Peer.java` runs its upload side as a daemon thread. Every incoming neighbor
+  connection gets its own session thread, so a neighbor that reconnects is always
+  served. The download thread reconnects automatically if the neighbor is not up
+  yet or the connection drops. After the download finishes it keeps serving until
+  its upload neighbor sends `done`, then exits.
+- `shared/sample.bin` is Gabe's original test file. `stage4_test_source.txt` is the
+  same kind of data and is the file the commands above use.

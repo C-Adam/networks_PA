@@ -100,3 +100,23 @@ cmp stage4_test_source.txt completed/peer_1/stage4_test_source.txt
 ```
 
 (No output means they match.)
+
+## How this folder's code works
+
+- `Protocol.java` has the text-line helpers (`writeLine`, `readLine`), chunk
+  helpers (`readChunk`, `writeChunk`, `saveChunk`, `getChunkIds`),
+  `sendChunkList`/`readChunkList`, `writeSummary` and `assembleFile`. `readChunk`
+  and `saveChunk` reject chunks larger than 10 KB or with negative IDs.
+- `Tracker.java` splits the file into `tracker_chunks/`, then starts one thread per
+  peer while the main thread keeps accepting. Threads wait on a `CountDownLatch`
+  until all peers have connected. The chunk IDs are then shuffled and dealt
+  round-robin. Extra peers get `error`. Each thread uses try-with-resources so its
+  socket is always closed.
+- `Peer.java` validates what the tracker sends (chunk counts and chunk IDs must be
+  in range). The `UploadServer` has a `stop()` flag so a failed download shuts it
+  down. The download side retries the neighbor every half second, fetches the chunk
+  ID list, requests missing chunks, rewrites `summary.txt`, and repeats until it
+  has everything. It reassembles the file into `completed/peer_<id>/` and sends
+  `done`.
+- `stage4_test_source.txt` here is larger than the other folders' (about 4.8 MB,
+  473 chunks), which is fine because the tracker accepts any file of 250+ chunks.
